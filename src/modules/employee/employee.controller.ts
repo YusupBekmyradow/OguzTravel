@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Patch, Delete, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Body, Patch, Delete, Query, Req, UseGuards } from '@nestjs/common';
 import { EmployeeService } from './employee.service';
 import { CreateEmployeeDto } from './dto/create-employee.dto';
 import { UpdateEmployeeDto } from './dto/update-employee.dto';
@@ -25,6 +25,7 @@ export class EmployeeController {
   }
 
   @Get('/get-all-employees')
+  @ApiQuery({ name: 'order', required: false, enum: ['asc', 'desc'] })
   @ApiQuery({ name: 'position_guids', required: false, type: [String] })
   async getAllEmployee(
     @Query('page') page: number = 1,
@@ -35,9 +36,10 @@ export class EmployeeController {
     @Query('position_guids') position_guids?: string | string[],
     @Query('is_active') is_active?: string,
     @I18nLang() lang: string = 'tk',
+    @Query('order') order?: string,
   ) {
     const filters = { department_guid, office_guid, position_guids, is_active };
-    return this.employeeService.getAllEmployee(Number(page), Number(limit), search, filters, lang);
+    return this.employeeService.getAllEmployee(Number(page), Number(limit), search, filters, lang, order);
   }
 
   @Get('/get-employees-for-position')
@@ -82,7 +84,8 @@ export class EmployeeController {
   async remove(
     @Body('guid') guid: string,
     @I18nLang() lang: string,
+    @Req() req: any,
   ) {
-    return this.employeeService.deleteEmployee(guid, lang);
+    return this.employeeService.deleteEmployee(guid, lang, req.user?.guid);
   }
 }

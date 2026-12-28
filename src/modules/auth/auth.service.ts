@@ -60,6 +60,9 @@ export class AuthService {
       const comparePassword = await bcrypt.compare(signInAuthDto.password, existUser.password ?? '');
       if (!comparePassword) return errorResponse(HttpStatuses.FORBIDDEN, this.i18n.t('auth.loginFailed', { lang }));
 
+      // Said only after the password matched, so it does not reveal which accounts exist.
+      if (existUser.isActive === false) return errorResponse(HttpStatuses.FORBIDDEN, this.i18n.t('auth.accountInactive', { lang }));
+
       let userPermissions: string[] = Array.isArray(existUser.permissions)
         ? [...existUser.permissions]
         : [];
@@ -128,6 +131,8 @@ export class AuthService {
 
       const existUser = await this.userModel.findOne({ where: { guid: payload.guid } });
       if (!existUser) return errorResponse(HttpStatuses.NOT_FOUND, this.i18n.t('auth.userNotFound', { lang }));
+
+      if (existUser.isActive === false) return errorResponse(HttpStatuses.FORBIDDEN, this.i18n.t('auth.accountInactive', { lang }));
 
       if (existUser.refresh_token !== refreshToken) {
         return errorResponse(HttpStatuses.FORBIDDEN, this.i18n.t('auth.tokenRefreshFailed', { lang }));

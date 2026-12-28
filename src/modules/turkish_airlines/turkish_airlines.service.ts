@@ -12,6 +12,7 @@ import { Client } from '../client/entities/client.entity';
 import { Tstatus } from '../tstatus/entities/tstatus.entity';
 import { Sequelize } from 'sequelize-typescript';
 import { Op, QueryTypes } from 'sequelize';
+import { sumModelByCurrency } from '../../helpers/currencyTotals';
 
 import { TurkishPayment } from '../turkish_payment/entities/turkish_payment.entity';
 
@@ -323,15 +324,24 @@ export class TurkishAirlinesService implements OnModuleInit {
       if (filters.office_guid) {
         whereCondition.office_guid = filters.office_guid;
       }
-      const { rows, count } = await this.turkishAirlineRepo.findAndCountAll({
-        where: whereCondition,
-        include: this.getTurkishAirlineIncludes(),
-        attributes: { include: this.getTurkishAttributes() as any },
-        order: [['index_number', 'DESC']],
-        limit: Number(limit),
-        offset: Number(offset),
-        subQuery: false
-      });
+      const [{ rows, count }, sums] = await Promise.all([
+        this.turkishAirlineRepo.findAndCountAll({
+          where: whereCondition,
+          include: this.getTurkishAirlineIncludes(),
+          attributes: { include: this.getTurkishAttributes() as any },
+          order: [['index_number', 'DESC']],
+          limit: Number(limit),
+          offset: Number(offset),
+          subQuery: false
+        }),
+        // Footer totals over every ticket the filters match, one sum per currency.
+        sumModelByCurrency(this.turkishAirlineRepo, {
+          alias: 'TurkishAirline',
+          where: whereCondition,
+          include: this.getTurkishAirlineIncludes(),
+          fields: ['base_fare', 'quoted_price', 'accepted_price', 'returned_price'],
+        }),
+      ]);
       const formattedRows = rows.map(row => this.formatTurkishAirlinePassport(row));
       return {
         status: 200,
@@ -339,7 +349,8 @@ export class TurkishAirlinesService implements OnModuleInit {
         meta: {
           totalItems: count,
           totalPages: Math.ceil(count / limit),
-          currentPage: currentPage
+          currentPage: currentPage,
+          sums,
         },
         message: this.i18n.t('turkish_airlines.listFetched', { lang })
       };

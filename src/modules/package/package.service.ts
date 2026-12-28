@@ -11,6 +11,7 @@ import { HttpStatuses } from '../../helpers/httpStatuses.enum';
 import { TtpPayment } from '../ttp_payment/entities/ttp_payment.entity';
 import { Sequelize } from 'sequelize-typescript';
 import { QueryTypes } from 'sequelize';
+import { sumSqlByCurrency } from '../../helpers/currencyTotals';
 
 @Injectable()
 export class PackageService implements OnModuleInit {
@@ -179,7 +180,7 @@ export class PackageService implements OnModuleInit {
         prepared_opr_guid: prepared_opr_guid || null,
         is_paid: is_paid !== undefined && is_paid !== null ? is_paid : null,
       };
-      const sqlQuery = `
+      const baseSql = `
         SELECT 
           p.guid, p.index_number, p.application_date, p.destination_country, 
           p.partner, p.net_fare, p.currency, p.price, p.profit, p.note, 
@@ -225,14 +226,16 @@ export class PackageService implements OnModuleInit {
           AND (:is_paid::integer IS NULL OR p.is_paid = :is_paid::integer)
 
         GROUP BY p.guid, op.guid, off1.guid, pop.guid, off2.guid
-        ORDER BY p.index_number DESC
-        LIMIT :limit OFFSET :offset;
       `;
+      const sqlQuery = `${baseSql}
+      ORDER BY p.index_number DESC
+      LIMIT :limit OFFSET :offset`;
 
-      const rows: any[] = await this.sequelize.query(sqlQuery, {
-        replacements,
-        type: QueryTypes.SELECT,
-      });
+      const [rows, sums]: [any[], any] = await Promise.all([
+        this.sequelize.query(sqlQuery, { replacements, type: QueryTypes.SELECT }),
+        // Footer totals over every record the filters match, one sum per currency.
+        sumSqlByCurrency(this.sequelize, baseSql, replacements, ['price', 'net_fare', 'profit']),
+      ]);
 
       const totalItems = rows.length > 0 ? Number(rows[0].totalCount) : 0;
       const cleanedRows = rows.map(({ totalCount, ...rest }) => rest);
@@ -244,6 +247,7 @@ export class PackageService implements OnModuleInit {
           totalItems,
           totalPages: Math.ceil(totalItems / currentLimit),
           currentPage,
+          sums,
         },
         message: this.i18n.t('package.listFetched', { lang }),
       };

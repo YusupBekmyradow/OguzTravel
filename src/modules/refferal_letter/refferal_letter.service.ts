@@ -248,6 +248,12 @@ export class RefferalLetterService implements OnModuleInit {
             { travel_document_number: { [Op.iLike]: searchPattern } },
             { status: { [Op.iLike]: searchPattern } },
             { '$client.fullName$': { [Op.iLike]: searchPattern } },
+            { '$client.passport_number$': { [Op.iLike]: searchPattern } },
+            // A letter made under an earlier passport shows that passport (see
+            // formatRefferalLetterPassport), so the client's passport history is searched too.
+            this.sequelize.literal(
+              `EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof("client"."passportHistory") = 'array' THEN "client"."passportHistory" ELSE '[]'::jsonb END) AS ph WHERE ph->>'passport_number' ILIKE ${this.sequelize.escape(searchPattern)})`,
+            ),
             ...['tk', 'ru', 'en'].map((l) =>
               this.sequelize.where(
                 this.sequelize.literal(`"refferalCountry"."name"->>'${l}'`),
@@ -281,14 +287,36 @@ export class RefferalLetterService implements OnModuleInit {
           whereConditions.status = filters.status;
         }
       }
-      const { rows, count } = await this.refferalLetterRepo.findAndCountAll({
-        where: whereConditions,
-        attributes: this.getRefferalLetterAttributes(),
-        include: this.getRefferalLetterIncludes(),
-        order: [['index_number', 'DESC']],
-        limit: currentLimit,
-        offset: Number(offset),
-        distinct: true
+      const [{ rows, count }, priceRows] = await Promise.all([
+        this.refferalLetterRepo.findAndCountAll({
+          where: whereConditions,
+          attributes: this.getRefferalLetterAttributes(),
+          include: this.getRefferalLetterIncludes(),
+          order: [['index_number', 'DESC']],
+          limit: currentLimit,
+          offset: Number(offset),
+          distinct: true
+        }),
+        // Price of every letter matching the filters (not only this page), one sum per
+        // currency: TMT and USD are never added together. The search reads the client and
+        // country, so they are joined; both are belongs-to, so no row is counted twice.
+        this.refferalLetterRepo.findAll({
+          where: whereConditions,
+          include: [
+            { model: Client, as: 'client', attributes: [] },
+            { model: RefferalCountry, as: 'refferalCountry', attributes: [] },
+          ],
+          attributes: [
+            [this.sequelize.literal(`COALESCE("RefferalLetter"."currency", 'TMT')`), 'currency'],
+            [this.sequelize.literal(`COALESCE(SUM("RefferalLetter"."price"), 0)`), 'total'],
+          ],
+          group: [this.sequelize.literal(`COALESCE("RefferalLetter"."currency", 'TMT')`) as any],
+          raw: true,
+        }),
+      ]);
+      const totalPrice: Record<string, number> = {};
+      (priceRows as any[]).forEach((row) => {
+        totalPrice[row.currency] = Number(row.total) || 0;
       });
       const formattedRows = rows.map(row => this.formatRefferalLetterPassport(row));
       return {
@@ -298,7 +326,8 @@ export class RefferalLetterService implements OnModuleInit {
           totalItems: count,
           totalPages: Math.ceil(count / currentLimit),
           currentPage: currentPage,
-          subQuery: false
+          subQuery: false,
+          totalPrice,
         },
         message: this.i18n.t('refferal_letter.listFetched', { lang }),
       };

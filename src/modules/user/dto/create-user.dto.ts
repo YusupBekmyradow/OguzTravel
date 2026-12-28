@@ -11,15 +11,18 @@ import {
   MaxLength,
   IsEnum
 } from "class-validator";
+import { Transform } from "class-transformer";
 import { UserType } from "../../../enums/enums";
 
 export class CreateUserDto {
 
   @ApiPropertyOptional({ description: 'Required if isExternalUser is false' })
+  // The form sends '' for an external user, which Postgres rejects as a uuid.
+  @Transform(({ value, obj }) => (value === '' && obj.isExternalUser === true ? null : value))
   @ValidateIf(o => o.isExternalUser === false)
   @IsNotEmpty()
   @IsUUID()
-  declare employee_guid?: string;
+  declare employee_guid?: string | null;
 
   @ApiPropertyOptional({ default: true })
   @IsBoolean()

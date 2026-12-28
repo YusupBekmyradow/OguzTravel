@@ -9,6 +9,7 @@
     "created": "Employee added successfully",
     "fetchFailed": "Failed to fetch employee list. An error occurred.",
     "notFoundAfterCreate": "Employee not found after creation",
+    "cannotDeleteSelf": "You cannot delete your own employee record.",
     "positionFetched": "Employee positions fetched successfully",
     "positionFetchFailed": "Failed to fetch employee positions. An error occurred.",
     "gmailAlreadyExists": "This email already exists."

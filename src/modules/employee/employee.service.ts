@@ -8,10 +8,12 @@ import { HttpStatuses } from '../../helpers/httpStatuses.enum';
 import { Office } from '../office/entities/office.entity';
 import { Position } from '../position/entities/position.entity';
 import { Department } from '../department/entities/department.entity';
-import { DataTypes, Op, QueryTypes } from 'sequelize';
+import { DataTypes, Op, QueryTypes, Transaction } from 'sequelize';
 import { I18nService } from 'nestjs-i18n';
 import { Sequelize } from 'sequelize-typescript';
 import { SalaryService } from '../salary/salary.service';
+import { User } from '../user/entities/user.entity';
+import { UserDetail } from '../user_datails/entities/user_datail.entity';
 
 @Injectable()
 export class EmployeeService implements OnModuleInit {
@@ -20,6 +22,8 @@ export class EmployeeService implements OnModuleInit {
   constructor(
     @InjectModel(Employee) private employeeRepository: typeof Employee,
     @InjectModel(Position) private positionRepository: typeof Position,
+    @InjectModel(User) private userRepository: typeof User,
+    @InjectModel(UserDetail) private userDetailRepository: typeof UserDetail,
     private readonly i18n: I18nService,
     private readonly sequelize: Sequelize,
     private readonly salaryService: SalaryService,
@@ -119,8 +123,11 @@ export class EmployeeService implements OnModuleInit {
     search?: string,
     filters?: { department_guid?: string; office_guid?: string; position_guids?: string | string[]; is_active?: string },
     lang: string = 'tk',
+    order?: string,
   ) {
     try {
+      // Newest first unless the caller asks for the order of creation.
+      const direction = order === 'asc' ? 'ASC' : 'DESC';
       const currentPage = Math.max(1, Number(page));
       const currentLimit = Math.max(1, Number(limit));
       const offset = (currentPage - 1) * currentLimit;
@@ -154,7 +161,7 @@ export class EmployeeService implements OnModuleInit {
 
       const query = `
       SELECT 
-        e.guid, e."fullName", e.phone_number, e.gmail, e.index_number, e.position_guids, e.is_active, e."createdAt", e."updatedAt",
+        e.guid, e."fullName", e.phone_number, e.gmail, e.address, e.index_number, e.position_guids, e.is_active, e."createdAt", e."updatedAt",
         json_build_object('guid', o.guid, 'fullName', o."fullName", 'shortName', o."shortName") AS office,
         json_build_object('guid', d.guid, 'name', d.name) AS department,
         COALESCE((
@@ -180,7 +187,7 @@ export class EmployeeService implements OnModuleInit {
       LEFT JOIN tbl_offices o ON o.guid = e.office_guid
       LEFT JOIN tbl_departments d ON d.guid = e.department_guid
       WHERE ${conditions.join(' AND ')}
-      ORDER BY e.index_number DESC
+      ORDER BY e.index_number ${direction}
       LIMIT :limit OFFSET :offset;
     `;
       const rows: any[] = await this.sequelize.query(query, {
@@ -401,13 +408,35 @@ export class EmployeeService implements OnModuleInit {
 
 
 
-  async deleteEmployee(guid: string, lang: string) {
+  /**
+   * Closes the account of an employee who is being deleted. The account itself
+   * stays, with the employee's name, so its profile and tasks are not lost.
+   */
+  private async closeAccount(account: User, employee: Employee, transaction: Transaction) {
+    await account.update({ isActive: false, isExternalUser: true, refresh_token: null } as any, { transaction });
+    const [detail] = await this.userDetailRepository.findOrCreate({
+      where: { user_guid: account.guid },
+      defaults: { user_guid: account.guid, role: account.role } as any,
+      transaction,
+    });
+    await detail.update({ full_name: employee.fullName }, { transaction });
+  }
+
+  async deleteEmployee(guid: string, lang: string, currentUserGuid?: string) {
     try {
       const employee = await this.employeeRepository.findByPk(guid);
       if (!employee) {
         return errorResponse(HttpStatuses.NOT_FOUND, this.i18n.t('employee.notFound', { lang }));
       }
-      await employee.destroy();
+      const account = await this.userRepository.findOne({ where: { employee_guid: guid } });
+      // Deleting an employee closes their account, so this would lock the caller out.
+      if (account && account.guid === currentUserGuid) {
+        return errorResponse(HttpStatuses.CONFLICT, this.i18n.t('employee.cannotDeleteSelf', { lang }));
+      }
+      await this.sequelize.transaction(async (transaction) => {
+        if (account) await this.closeAccount(account, employee, transaction);
+        await employee.destroy({ transaction });
+      });
       return successResponse(HttpStatuses.OK, null, this.i18n.t('employee.deleted', { lang }));
     } catch (error) {
       return errorResponse(HttpStatuses.INTERNAL_SERVER_ERROR, this.i18n.t('employee.deleteFailed', { lang }), error);

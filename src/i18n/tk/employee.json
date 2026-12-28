@@ -9,6 +9,7 @@
     "created": "Işgär üstünlikli goşuldy",
     "fetchFailed": "Işgärleriň sanawyny alyp bolmady. Ýalňyşlyk ýüze çykdy.",
     "notFoundAfterCreate": "Işgär döredilenden soň tapylmady",
+    "cannotDeleteSelf": "Öz işgär maglumatyňyzy pozup bilmersiňiz.",
     "positionFetched": "Işgär wezipeleri üstünlikli alyndy",
     "positionFetchFailed": "Işgär wezipelerini alyp bolmady. Ýalňyşlyk ýüze çykdy.",
     "gmailAlreadyExists": "Bu email öňem bar."

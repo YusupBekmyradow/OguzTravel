@@ -7,5 +7,6 @@
     "createFailed": "Ýurt döredilmedi. Ýalňyşlyk ýüze çykdy.",
     "deleted": "Ýurt maglumaty üstünlikli pozuldy",
     "created": "Ýurt üstünlikli döredildi",
-    "fetchFailed": "Ýurtlaryň sanawyny alyp bolmady. Ýalňyşlyk ýüze çykdy."
+    "fetchFailed": "Ýurtlaryň sanawyny alyp bolmady. Ýalňyşlyk ýüze çykdy.",
+    "indexNumberExists": "Bu tertip belgisi eýýäm bar. Başga belgi giriziň."
 }

@@ -58,7 +58,13 @@ export class Employee extends Model<Employee> {
     allowNull: true,
     unique: true
   })
-  declare gmail?: string;
+  declare gmail?: string | null;
+
+  @Column({
+    type: DataType.STRING,
+    allowNull: true
+  })
+  declare address?: string | null;
 
   @Column({
     type: DataType.INTEGER,

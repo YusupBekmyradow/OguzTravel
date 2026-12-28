@@ -15,12 +15,38 @@ export class ReportService {
     private readonly i18n: I18nService,
   ) { }
 
-  async getTotalReportCount(): Promise<number> {
+  /**
+   * ÝH numbers of batch `alias` taken by letters in tbl_refferal_letter: a referral letter
+   * uses one number, an "other" letter (sold/damaged/lost) one number or a range. Only the
+   * part of a letter inside the batch is counted. Computed on read, never stored, so adding,
+   * editing or deleting a letter is reflected without touching the batch.
+   */
+  private usedInBatchSql(alias: string) {
+    const num = (column: string) => `(CASE WHEN l.${column} ~ '^[0-9]+$' THEN l.${column}::bigint END)`;
+    const letterStart = num('travel_document_number');
+    const letterEnd = `COALESCE(CASE WHEN l."isRefferal" IS NOT TRUE AND l."isOne" IS NOT TRUE THEN ${num('travel_document_number1')} END, ${letterStart})`;
+    const batchStart = `(CASE WHEN ${alias}.start_yh_number ~ '^[0-9]+$' THEN ${alias}.start_yh_number::bigint END)`;
+    const batchEnd = `(CASE WHEN ${alias}.end_yh_number ~ '^[0-9]+$' THEN ${alias}.end_yh_number::bigint END)`;
+    return `COALESCE((
+      SELECT SUM(LEAST(${letterEnd}, ${batchEnd}) - GREATEST(${letterStart}, ${batchStart}) + 1)
+      FROM tbl_refferal_letter AS l
+      WHERE ${letterStart} <= ${batchEnd} AND ${letterEnd} >= ${batchStart}
+    ), 0)::int`;
+  }
+
+  /** Letters in all batches, and how many of them are still unused. */
+  async getStockTotals(): Promise<{ total_report_count: number; total_remaining_count: number }> {
     const [result]: any[] = await this.reportRepository.sequelize!.query(
-      `SELECT COALESCE((SELECT SUM(total_letter) FROM tbl_reports), 0)::int AS total`,
+      `SELECT
+         COALESCE(SUM(r.total_letter), 0)::int AS total,
+         COALESCE(SUM(GREATEST(r.total_letter - ${this.usedInBatchSql('r')}, 0)), 0)::int AS remaining
+       FROM tbl_reports AS r`,
       { type: QueryTypes.SELECT },
     );
-    return Number(result?.total || 0);
+    return {
+      total_report_count: Number(result?.total || 0),
+      total_remaining_count: Number(result?.remaining || 0),
+    };
   }
 
 
@@ -110,7 +136,7 @@ export class ReportService {
         { transaction },
       );
       await transaction.commit();
-      const total_report_count = await this.getTotalReportCount();
+      const totals = await this.getStockTotals();
 
       return {
         ...successResponse(
@@ -118,7 +144,7 @@ export class ReportService {
           report,
           this.i18n.t('report.created', { lang }),
         ),
-        total_report_count,
+        ...totals,
       };
     } catch (error: any) {
       await transaction.rollback();
@@ -176,9 +202,9 @@ export class ReportService {
       );
       await transaction.commit();
 
-      const [updatedReport, total_report_count] = await Promise.all([
+      const [updatedReport, totals] = await Promise.all([
         this.reportRepository.findOne({ where: { guid } }),
-        this.getTotalReportCount(),
+        this.getStockTotals(),
       ]);
 
       return {
@@ -187,7 +213,7 @@ export class ReportService {
           updatedReport,
           this.i18n.t('report.updated', { lang }),
         ),
-        total_report_count,
+        ...totals,
       };
     } catch (error: any) {
       await transaction.rollback();
@@ -225,43 +251,66 @@ export class ReportService {
         endDate: day(dates.end_date),
       };
 
+      // `filtered` holds every batch matching the filters with its used count (computed
+      // once per batch); the window sums give the footer totals of the whole filtered
+      // list, not only of this page.
       const sqlQuery = `
-        SELECT 
+        WITH filtered AS (
+          SELECT
+            guid,
+            index_number,
+            name,
+            start_yh_number,
+            end_yh_number,
+            total_letter,
+            LEAST(${this.usedInBatchSql('r')}, total_letter) AS used_count,
+            note,
+            "createdAt",
+            "updatedAt"
+          FROM tbl_reports AS r
+          WHERE (:search::text IS NULL OR (
+            name ILIKE :search
+            OR start_yh_number::text ILIKE :search
+            OR end_yh_number::text ILIKE :search
+            OR total_letter::text ILIKE :search
+            OR note ILIKE :search
+            OR "createdAt"::text ILIKE :search
+          ))
+          AND (:startDate::date IS NULL OR ("createdAt" AT TIME ZONE 'Asia/Ashgabat')::date >= :startDate::date)
+          AND (:endDate::date IS NULL OR ("createdAt" AT TIME ZONE 'Asia/Ashgabat')::date <= :endDate::date)
+        )
+        SELECT
           guid,
           index_number,
           name,
           start_yh_number,
           end_yh_number,
           total_letter,
+          used_count,
+          GREATEST(total_letter - used_count, 0) AS remaining_count,
           note,
           "createdAt",
           "updatedAt",
-          COUNT(*) OVER() AS "totalCount"
-        FROM tbl_reports
-        WHERE (:search::text IS NULL OR (
-          name ILIKE :search
-          OR start_yh_number::text ILIKE :search
-          OR end_yh_number::text ILIKE :search
-          OR total_letter::text ILIKE :search
-          OR note ILIKE :search
-          OR "createdAt"::text ILIKE :search
-        ))
-        AND (:startDate::date IS NULL OR ("createdAt" AT TIME ZONE 'Asia/Ashgabat')::date >= :startDate::date)
-        AND (:endDate::date IS NULL OR ("createdAt" AT TIME ZONE 'Asia/Ashgabat')::date <= :endDate::date)
+          COUNT(*) OVER() AS "totalCount",
+          SUM(total_letter) OVER() AS "sumLetters",
+          SUM(used_count) OVER() AS "sumUsed"
+        FROM filtered
         ORDER BY "createdAt" DESC
         LIMIT :limit OFFSET :offset
       `;
 
-      const [rows, total_report_count]: [any[], number] = await Promise.all([
+      const [rows, totals]: [any[], { total_report_count: number; total_remaining_count: number }] = await Promise.all([
         this.reportRepository.sequelize!.query(sqlQuery, {
           replacements,
           type: QueryTypes.SELECT,
         }),
-        this.getTotalReportCount(),
+        this.getStockTotals(),
       ]);
 
       const totalItems = rows.length > 0 ? Number(rows[0].totalCount) : 0;
-      const data = rows.map(({ totalCount, ...rest }) => rest);
+      const sumLetters = rows.length > 0 ? Number(rows[0].sumLetters) || 0 : 0;
+      const sumUsed = rows.length > 0 ? Number(rows[0].sumUsed) || 0 : 0;
+      const data = rows.map(({ totalCount, sumLetters: _l, sumUsed: _u, ...rest }) => rest);
 
       return {
         status: 200,
@@ -272,9 +321,13 @@ export class ReportService {
           itemsPerPage: limitNum,
           totalPages: Math.ceil(totalItems / limitNum),
           currentPage: pageNum,
+          // Letters of the filtered batches: all, used and still unused.
+          totalLetters: sumLetters,
+          usedLetters: sumUsed,
+          remainingLetters: Math.max(sumLetters - sumUsed, 0),
         },
         message: this.i18n.t('report.listFetched', { lang }),
-        total_report_count,
+        ...totals,
       };
     } catch (error: any) {
       return errorResponse(
@@ -296,7 +349,7 @@ export class ReportService {
         return errorResponse(HttpStatuses.NOT_FOUND, this.i18n.t('report.notFound', { lang }));
       }
 
-      const total_report_count = await this.getTotalReportCount();
+      const totals = await this.getStockTotals();
 
       return {
         ...successResponse(
@@ -304,7 +357,7 @@ export class ReportService {
           null,
           this.i18n.t('report.deleted', { lang }),
         ),
-        total_report_count,
+        ...totals,
       };
     } catch (error: any) {
       return errorResponse(

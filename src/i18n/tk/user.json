@@ -11,6 +11,8 @@
     "created": "Ulanyjy hasaby üstünlikli döredildi",
     "fetchFailed": "Ulanyjylaryň sanawyny alyp bolmady. Ýalňyşlyk ýüze çykdy.",
     "employeeNotFound": "Görkezilen ID boýunça işgär tapylmady",
+    "employeeAlreadyHasUser": "Bu işgäriň eýýäm ulanyjy hasaby bar.",
+    "phoneAlreadyExists": "Bu telefon belgisi başga ulanyjyda eýýäm bar.",
     "meFetched": "Sessiýa maglumatlary üstünlikli alyndy",
     "meFailed": "Sessiýa maglumatlaryny alyp bolmady. Ýalňyşlyk ýüze çykdy."
 }

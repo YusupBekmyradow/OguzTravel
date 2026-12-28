@@ -11,6 +11,8 @@
     "created": "User account created successfully",
     "fetchFailed": "Failed to fetch user list. An error occurred.",
     "employeeNotFound": "Employee not found for the specified ID",
+    "employeeAlreadyHasUser": "This employee already has a user account.",
+    "phoneAlreadyExists": "This phone number is already used by another user.",
     "meFetched": "Session details fetched successfully",
     "meFailed": "Failed to fetch session details. An error occurred."
 }

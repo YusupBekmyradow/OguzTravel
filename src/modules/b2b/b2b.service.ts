@@ -13,6 +13,7 @@ import { Sequelize } from 'sequelize-typescript';
 import { I18nService } from 'nestjs-i18n';
 import { TicketPayment } from '../ticket_payment/entities/ticket_payment.entity';
 import { Op } from 'sequelize';
+import { sumModelByCurrency } from '../../helpers/currencyTotals';
 
 @Injectable()
 export class B2bService implements OnModuleInit {
@@ -227,15 +228,24 @@ export class B2bService implements OnModuleInit {
           whereConditions.is_paid = filters.is_paid;
         }
       }
-      const { rows, count } = await this.b2bRepository.findAndCountAll({
-        where: whereConditions,
-        include: this.getB2bIncludes(),
-        attributes: { include: this.getB2bAttributes().include as any },
-        order: [['index_number', 'DESC']],
-        limit: Number(limit),
-        offset: Number(offset),
-        subQuery: false,
-      });
+      const [{ rows, count }, sums] = await Promise.all([
+        this.b2bRepository.findAndCountAll({
+          where: whereConditions,
+          include: this.getB2bIncludes(),
+          attributes: { include: this.getB2bAttributes().include as any },
+          order: [['index_number', 'DESC']],
+          limit: Number(limit),
+          offset: Number(offset),
+          subQuery: false,
+        }),
+        // Footer totals over every ticket the filters match, one sum per currency.
+        sumModelByCurrency(this.b2bRepository, {
+          alias: 'B2b',
+          where: whereConditions,
+          include: this.getB2bIncludes(),
+          fields: ['sale_price', 'net_price', 'profit'],
+        }),
+      ]);
       const formattedRows = rows.map(row => this.formatB2bPassport(row));
 
       return {
@@ -245,6 +255,7 @@ export class B2bService implements OnModuleInit {
           totalItems: count,
           totalPages: Math.ceil(count / limit),
           currentPage: currentPage,
+          sums,
         },
         message: this.i18n.t('b2b.listFetched', { lang }),
       };

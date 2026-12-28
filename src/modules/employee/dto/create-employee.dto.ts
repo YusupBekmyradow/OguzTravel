@@ -16,20 +16,22 @@ export class CreateEmployeeDto {
   declare phone_number: string;
 
   @ApiPropertyOptional()
-  @Transform(({ value }) => (typeof value === 'string' && value.trim() !== '' ? value.trim().toLowerCase() : undefined))
+  // Sent empty, the e-mail is cleared; left out, it stays as it is.
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim().toLowerCase() || null : value))
   @IsEmail()
   @IsOptional()
-  declare gmail?: string;
+  declare gmail?: string | null;
 
   @ApiPropertyOptional()
   @IsString()
+  @MaxLength(255)
   @IsOptional()
-  declare address?: string
+  declare address?: string | null;
 
   @ApiPropertyOptional()
   @IsUUID()
   @IsOptional()
-  declare department_guid?: string;
+  declare department_guid?: string | null;
 
   @ApiPropertyOptional({ description: 'KARZ' })
   @IsOptional()

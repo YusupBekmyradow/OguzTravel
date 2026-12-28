@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, Req, Use
 import { UserService } from './user.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AdminRoleGuard } from '../../guards/admin.guard';
-import { ApiBearerAuth, ApiBody, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiBody, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 
@@ -25,17 +25,19 @@ export class UserController {
 
 
   @Get('/get-all-user')
+  @ApiQuery({ name: 'order', required: false, enum: ['asc', 'desc'] })
   async findAll(@I18nLang() lang: string, @Query('page') page: number = 1,
     @Query('limit') limit: number = 10,
     @Query('search') search?: string,
     @Query('isActive') isActive?: string,
     @Query('isExternalUser') isExternalUser?: string,
+    @Query('order') order?: string,
   ) {
     const filters = {
       isActive: isActive !== undefined ? isActive === 'true' : undefined,
       isExternalUser: isExternalUser !== undefined ? isExternalUser === 'true' : undefined,
     };
-    return this.userService.getAllUser(Number(page), Number(limit), search, filters, lang);
+    return this.userService.getAllUser(Number(page), Number(limit), search, filters, lang, order);
   }
 
 

@@ -11,6 +11,7 @@ import { Sequelize } from 'sequelize-typescript';
 import { HarPayment } from '../har_payment/entities/har_payment.entity';
 import { I18nService } from 'nestjs-i18n';
 import { Op, QueryTypes } from 'sequelize';
+import { sumSqlByCurrency } from '../../helpers/currencyTotals';
 
 @Injectable()
 export class HotelService implements OnModuleInit {
@@ -154,7 +155,7 @@ export class HotelService implements OnModuleInit {
         meal_plan: meal_plan || null,
       };
 
-      const sqlQuery = `
+      const baseSql = `
   SELECT 
     h.guid, h.index_number, h.application_date, h.destination_country, 
     h.hotel_name, h.room_type, h.meal_plan, h.guests_count, h.net_fare, 
@@ -204,14 +205,16 @@ export class HotelService implements OnModuleInit {
     AND (:meal_plan::text IS NULL OR h.meal_plan = :meal_plan::text)
 
   GROUP BY h.guid, op.guid, off1.guid, pop.guid, off2.guid
-  ORDER BY h.index_number DESC
-  LIMIT :limit OFFSET :offset;
-`;
+      `;
+      const sqlQuery = `${baseSql}
+      ORDER BY h.index_number DESC
+      LIMIT :limit OFFSET :offset`;
 
-      const rows: any[] = await this.sequelize.query(sqlQuery, {
-        replacements,
-        type: QueryTypes.SELECT,
-      });
+      const [rows, sums]: [any[], any] = await Promise.all([
+        this.sequelize.query(sqlQuery, { replacements, type: QueryTypes.SELECT }),
+        // Footer totals over every record the filters match, one sum per currency.
+        sumSqlByCurrency(this.sequelize, baseSql, replacements, ['price', 'net_fare', 'profit']),
+      ]);
 
       const totalItems = rows.length > 0 ? Number(rows[0].totalCount) : 0;
       const cleanedRows = rows.map(({ totalCount, ...rest }) => rest);
@@ -223,6 +226,7 @@ export class HotelService implements OnModuleInit {
           totalItems,
           totalPages: Math.ceil(totalItems / currentLimit),
           currentPage,
+          sums,
         },
         message: this.i18n.t('hotel.listFetched', { lang }),
       };

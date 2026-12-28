@@ -19,13 +19,49 @@ export class CountryService {
     private readonly i18n: I18nService,
   ) { }
 
+  private async getNextIndexNumber(): Promise<number> {
+    const last = await this.countryRepository.max('index_number');
+    return (Number(last) || 0) + 1;
+  }
 
+  private async isIndexNumberTaken(indexNumber: number, exceptGuid?: string): Promise<boolean> {
+    const existing = await this.countryRepository.findOne({
+      where: {
+        index_number: indexNumber,
+        ...(exceptGuid && { guid: { [Op.ne]: exceptGuid } }),
+      },
+      attributes: ['guid'],
+    });
+    return Boolean(existing);
+  }
+
+  // Two saves at the same moment can both pass isIndexNumberTaken; the unique
+  // constraint then rejects the second one.
+  private isIndexNumberConflict(error: any): boolean {
+    return (
+      error?.name === 'SequelizeUniqueConstraintError' &&
+      Boolean(error?.errors?.some((e: any) => e.path === 'index_number'))
+    );
+  }
+
+  private indexNumberExists(lang: string) {
+    return errorResponse(
+      HttpStatuses.CONFLICT,
+      this.i18n.t('country.indexNumberExists', { lang }),
+    );
+  }
 
   async create(dto: CreateCountryDto, lang: string = 'tk') {
     try {
+      if (dto.index_number != null && (await this.isIndexNumberTaken(dto.index_number))) {
+        return this.indexNumberExists(lang);
+      }
       const country = await this.countryRepository.create({
         code: dto.code,
         name: dto.name,
+        // Always set explicitly: numbers typed by hand do not advance the
+        // column's own sequence, so its default would repeat a used number.
+        index_number: dto.index_number ?? (await this.getNextIndexNumber()),
         custom_field_guids: dto.custom_field_guids || [],
       } as any);
       let hydratedFields: any[] = [];
@@ -54,6 +90,7 @@ export class CountryService {
         this.i18n.t('country.created', { lang }),
       );
     } catch (error) {
+      if (this.isIndexNumberConflict(error)) return this.indexNumberExists(lang);
       return errorResponse(
         HttpStatuses.INTERNAL_SERVER_ERROR,
         this.i18n.t('country.createFailed', { lang }),
@@ -72,8 +109,12 @@ export class CountryService {
           this.i18n.t('country.notFound', { lang }),
         );
       }
+      if (dto.index_number != null && (await this.isIndexNumberTaken(dto.index_number, dto.guid))) {
+        return this.indexNumberExists(lang);
+      }
       await this.countryRepository.update(
         {
+          ...(dto.index_number != null && { index_number: dto.index_number }),
           ...(dto.code !== undefined && { code: dto.code }),
           ...(dto.name !== undefined && { name: dto.name }),
           ...(dto.custom_field_guids !== undefined && { custom_field_guids: dto.custom_field_guids }),
@@ -113,6 +154,7 @@ export class CountryService {
         this.i18n.t('country.updated', { lang }),
       );
     } catch (error) {
+      if (this.isIndexNumberConflict(error)) return this.indexNumberExists(lang);
       return errorResponse(
         HttpStatuses.INTERNAL_SERVER_ERROR,
         this.i18n.t('country.updateFailed', { lang }),
@@ -147,7 +189,9 @@ export class CountryService {
       if (searchTerm) replacements.search = `%${searchTerm}%`;
       const [countResult, countryRows]: [any[], any[]] = await Promise.all([
         sequelize.query(
-          `SELECT COUNT(*)::int AS total FROM tbl_country co ${whereClause}`,
+          `SELECT COUNT(*)::int AS total,
+                  (SELECT COALESCE(MAX(index_number), 0) + 1 FROM tbl_country)::int AS next_index_number
+           FROM tbl_country co ${whereClause}`,
           { replacements, type: QueryTypes.SELECT },
         ),
         sequelize.query(
@@ -156,7 +200,7 @@ export class CountryService {
                co."index_number", co.custom_field_guids
         FROM tbl_country co
         ${whereClause}
-        ORDER BY co."createdAt" DESC
+        ORDER BY co."index_number" ASC
         LIMIT :limit OFFSET :offset
         `,
           { replacements, type: QueryTypes.SELECT },
@@ -231,6 +275,7 @@ export class CountryService {
           totalItems: total,
           totalPages: Math.ceil(total / currentLimit),
           currentPage: currentPage,
+          nextIndexNumber: Number(countResult[0]?.next_index_number || 1),
         },
         message: this.i18n.t('country.listFetched', { lang }),
       };

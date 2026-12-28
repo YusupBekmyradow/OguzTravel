@@ -8,10 +8,12 @@ import { DepartmentModule } from '../department/department.module';
 import { SequelizeModule } from '@nestjs/sequelize';
 import { Position } from '../position/entities/position.entity';
 import { SalaryModule } from '../salary/salary.module';
+import { User } from '../user/entities/user.entity';
+import { UserDetail } from '../user_datails/entities/user_datail.entity';
 
 @Module({
   imports: [
-    SequelizeModule.forFeature([Employee,Position]),
+    SequelizeModule.forFeature([Employee, Position, User, UserDetail]),
     OfficeModule,
     PositionModule,
     DepartmentModule,

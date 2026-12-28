@@ -1,4 +1,4 @@
-import { IsString, IsArray, ValidateNested, IsOptional, IsInt, IsEnum } from 'class-validator';
+import { IsString, IsArray, ValidateNested, IsOptional, IsInt, IsEnum, Min, Max } from 'class-validator';
 import { Type } from 'class-transformer';
 import { FieldType } from '../../../enums/custom-field-type.enum';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -24,4 +24,11 @@ export class CreateCountryDto {
   @IsArray()
   @IsString({ each: true })
   custom_field_guids: string[];
+
+  @ApiPropertyOptional({ example: 1, description: 'Position in the country list. Must be unique; last + 1 when omitted.' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(999999)
+  index_number?: number;
 }

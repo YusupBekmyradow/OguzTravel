@@ -11,6 +11,7 @@ import { HttpStatuses } from '../../helpers/httpStatuses.enum';
 import { Sequelize } from 'sequelize-typescript';
 import { HarPayment } from '../har_payment/entities/har_payment.entity';
 import { QueryTypes } from 'sequelize';
+import { sumSqlByCurrency } from '../../helpers/currencyTotals';
 
 @Injectable()
 export class RailwayService implements OnModuleInit {
@@ -187,7 +188,7 @@ export class RailwayService implements OnModuleInit {
         ticket_type: ticket_type || null,
       };
 
-      const sqlQuery = `
+      const baseSql = `
       SELECT 
         r.guid, r.index_number, r.application_date, r.ticket_number, 
         r.train_type, r.ticket_type, r.destination_country, r.route, 
@@ -240,14 +241,16 @@ export class RailwayService implements OnModuleInit {
         AND (:ticket_type::text IS NULL OR r.ticket_type = :ticket_type::text)
 
       GROUP BY r.guid, op.guid, off1.guid, pop.guid, off2.guid
+      `;
+      const sqlQuery = `${baseSql}
       ORDER BY r.index_number DESC
-      LIMIT :limit OFFSET :offset;
-    `;
+      LIMIT :limit OFFSET :offset`;
 
-      const rows: any[] = await this.sequelize.query(sqlQuery, {
-        replacements,
-        type: QueryTypes.SELECT,
-      });
+      const [rows, sums]: [any[], any] = await Promise.all([
+        this.sequelize.query(sqlQuery, { replacements, type: QueryTypes.SELECT }),
+        // Footer totals over every record the filters match, one sum per currency.
+        sumSqlByCurrency(this.sequelize, baseSql, replacements, ['price', 'net_fare', 'profit']),
+      ]);
 
       const totalItems = rows.length > 0 ? Number(rows[0].totalCount) : 0;
       const cleanedRows = rows.map(({ totalCount, ...rest }) => rest);
@@ -259,6 +262,7 @@ export class RailwayService implements OnModuleInit {
           totalItems,
           totalPages: Math.ceil(totalItems / currentLimit),
           currentPage,
+          sums,
         },
         message: this.i18n.t('railway.listFetched', { lang }),
       };

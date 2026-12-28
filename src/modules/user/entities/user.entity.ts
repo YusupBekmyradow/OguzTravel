@@ -37,7 +37,7 @@ export class User extends Model<User> {
     type: DataType.UUID,
     allowNull: true
   })
-  declare employee_guid?: string;
+  declare employee_guid?: string | null;
 
   @Column({
     type: DataType.BOOLEAN,

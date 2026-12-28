@@ -255,8 +255,9 @@ export class VisaService {
       const currentLimit = Math.max(1, Number(filters.limit || 10));
       const offset = (currentPage - 1) * currentLimit;
 
-      const { rows, count } = await this.visaRepository.findAndCountAll({
-        where: this.buildVisaWhere(filters),
+      const where = this.buildVisaWhere(filters);
+      const [{ rows, count }, sumRows] = await Promise.all([this.visaRepository.findAndCountAll({
+        where,
         distinct: true,
         attributes: {
           exclude: ['package_guid', 'service_guid', 'hotel_booking_guid', 'translation_guid', 'courier_guid'],
@@ -266,12 +267,27 @@ export class VisaService {
         order: [['createdAt', 'DESC']],
         limit: currentLimit,
         offset,
-      });
+      }),
+        // Footer totals over every visa the filters match. A visa keeps its TMT and USD
+        // amounts in separate columns; they are summed apart and never added together.
+        this.visaRepository.findAll({
+          where,
+          attributes: ['price_tmt', 'price_usd', 'profit_tmt', 'profit_usd'].map(
+            (col) => [Sequelize.literal(`COALESCE(SUM("Visa"."${col}"), 0)`), col] as any,
+          ),
+          raw: true,
+        }),
+      ]);
+      const totalsRow: any = sumRows[0] || {};
+      const sums = {
+        price: { TMT: Number(totalsRow.price_tmt) || 0, USD: Number(totalsRow.price_usd) || 0 },
+        profit: { TMT: Number(totalsRow.profit_tmt) || 0, USD: Number(totalsRow.profit_usd) || 0 },
+      };
 
       return {
         status: 200,
         data: rows.map(r => this.formatVisaPassport(r)),
-        meta: { totalItems: count, totalPages: Math.ceil(count / currentLimit), currentPage },
+        meta: { totalItems: count, totalPages: Math.ceil(count / currentLimit), currentPage, sums },
         message: this.i18n.t('visa.listFetched', { lang })
       };
     } catch (error: any) {
